@@ -1,15 +1,111 @@
 ---
-name: devops
+# =--------------------------------------------------------------------------=
+#
+# podman user mode uid/gid mapping requires (as root) on host (not in container):
+#
+#  echo "${OCI_USER}:100000:65536" >> /etc/subuid
+#  echo "${OCI_GROUP}:100000:65536" >> /etc/subgid
+#  setfacl -m d:u:1000:rwx,u:1000:rwx data/devops (and other volumes)
+#
+# =--------------------------------------------------------------------------=
+name: ${COMPOSE_PROJECT_NAME:-devops}
+pod_name: ${COMPOSE_PROJECT_NAME:-devops}
 services:
   bcpy:
     build:
-      context: common/oci/bcpy
+      context: .
+      dockerfile: oci/alpine/Containerfile
       tags:
         - localhost/whateverany/bcpy:latest
-        - ${OCI_IMAGE_BUSYBOX}
+        - ${OCI_IMAGE_BCPY}
+    cap_drop:
+      - ALL
+    image: ${OCI_IMAGE_BCPY}
+    healthcheck:
+      test: ["CMD-SHELL", "true"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+    security_opt:
+      - "no-new-privileges:true"
     volumes:
-      - ${MAIN_BASE_DIR:-.}:${OCI_WORKING_DIR:-/a}:U
-      - ${HOME}/.config/kicad/6.0:/home/kicad/.config/kicad/8.0:ro,U
-      - ${HOME}/.local/share/kicad/6.0:/home/kicad/.local/share/kicad/8.0:ro,U
-      - ${HOME}/.cache/kicad/6.0:/home/kicad/.cache/kicad/8.0:U
-    working_dir: ${OCI_WORKING_DIR:-/a}
+      # kics-scan ignore-line 8c978947-0ff6-485c-b0c2-0bfca6026466, comment=.
+      - ${MAIN_BASE_DIR:-.}:${OCI_WORKING_DIR:-/a}:ro
+      - ${MAIN_BASE_DIR:-.}/data/bcpy:${OCI_WORKING_DIR:-/a}/data/bcpy:rw,U
+      #- ${HOME}/.config/kicad/6.0:/home/kicad/.config/kicad/8.0:ro,U
+      #- ${HOME}/.local/share/kicad/6.0:/home/kicad/.local/share/kicad/8.0:ro,U
+      #- ${HOME}/.cache/kicad/6.0:/home/kicad/.cache/kicad/8.0:U
+  megalinter:
+    build:
+      context: .
+      dockerfile: oci/megalinter/Containerfile
+      tags:
+        - localhost/whateverany/megalinter:latest
+        - ${OCI_IMAGE_MEGALINTER}
+    cap_drop:
+      - ALL
+    image: ${OCI_IMAGE_MEGALINTER}
+    healthcheck:
+      test: ["CMD-SHELL", "true"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+    env:
+    environment:
+      - xBASH_HISTFILE=/tmp/.bash_history
+      - xGIT_CONFIG=/tmp/.gitconfig
+      - xGIT_CONFIG_COUNT=1
+      - xGIT_CONFIG_GLOBAL=/tmp/.gitconfig
+      - xGIT_CONFIG_KEY_0=safe.directory
+      - xGIT_CONFIG_SYSTEM=/tmp/.gitconfig
+      - xGIT_CONFIG_VALUE_0=*
+      - TMPDIR=/tmp
+      - temp_dir=/tmp
+    security_opt:
+      - "no-new-privileges:true"
+    volumes:
+      # kics-scan ignore-line 8c978947-0ff6-485c-b0c2-0bfca6026466, comment=.
+      - ${MAIN_BASE_DIR:-.}:${OCI_WORKING_DIR:-/a}:ro
+      - ${MAIN_BASE_DIR:-.}/data/megalinter:${OCI_WORKING_DIR:-/a}/data/megalinter:rw,U
+  pandoc:
+    build:
+      context: .
+      dockerfile: oci/pandoc/Containerfile
+      tags:
+        - localhost/whateverany/pandoc:latest
+        - ${OCI_IMAGE_PANDOC}
+    cap_drop:
+      - ALL
+    image: ${OCI_IMAGE_PANDOC}
+    healthcheck:
+      test: ["CMD-SHELL", "true"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+    security_opt:
+      - "no-new-privileges:true"
+    volumes:
+      # kics-scan ignore-line 8c978947-0ff6-485c-b0c2-0bfca6026466, comment=.
+      - ${MAIN_BASE_DIR:-.}:${OCI_WORKING_DIR:-/a}:ro
+      - ${MAIN_BASE_DIR:-.}/data/pandoc:${OCI_WORKING_DIR:-/a}/data/pandoc:rw,U
+  quarto:
+    build:
+      context: .
+      dockerfile: oci/quarto/Containerfile
+      tags:
+        - localhost/whateverany/quarto:latest
+        - ${OCI_IMAGE_QUARTO}
+    cap_drop:
+      - ALL
+    image: ${OCI_IMAGE_QUARTO}
+    healthcheck:
+      test: ["CMD-SHELL", "true"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+    security_opt:
+      - "no-new-privileges:true"
+    volumes:
+      # kics-scan ignore-line 8c978947-0ff6-485c-b0c2-0bfca6026466, comment=.
+      - ${MAIN_BASE_DIR:-.}:${OCI_WORKING_DIR:-/a}:ro
+      - ${MAIN_BASE_DIR:-.

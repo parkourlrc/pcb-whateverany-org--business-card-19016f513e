@@ -1,139 +1,145 @@
-ifndef MAIN_MK_INCLUDED
-MAIN_MK_INCLUDED := 1
+# -+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+#
+# Makefile
+#
+# -+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+ifndef BASE_MK
+BASE_MK := 1
 
-HOST_BASE_DIR      := $(realpath $(dir $(lastword $(MAKEFILE_LIST))))
-OCI_WORKING_DIR    := /a
-MAIN_BASE_DIR      := $(shell grep -q -x '0::/' /proc/self/cgroup && echo "$(OCI_WORKING_DIR)" || echo "$(HOST_BASE_DIR)")
+define BASE_USAGE
+Available targets:
+  <SERVICE>-<TASK>      - run '_' oci (i.e. runs podman-compose <SERVICE> make _<SERVICE>-<TASK>)
+  ~<TASK>               - run ~<TASK> on host (make ~<TASK>)
+  data/<SERVICE>/<TASK> - run oci file target (podman-compose <SERVICE> make data/<SERVICE>)
+  data/base/<TASK>      - run host file target (make data/base/<TASK>)
+endef # BASE_USAGE
 
+PROJECT_NAME := base
+
+SHELL             := /bin/bash
 .ONESHELL:
-SHELL := /bin/bash
-.SHELLFLAGS: -x
 
-ENV_FILE           ?= $(MAIN_BASE_DIR)/.env
-ENV_TEMPLATE_FILE  ?= $(ENV_FILE).template
--include $(ENV_FILE)
-.EXPORT_ALL_VARIABLES:
+ENV_FILE          := .env
+BASE_RUN_ID       := $(shell date '+%s')
+INSIDE_OCI        := $(shell grep -q -x '0::/' /proc/self/cgroup && echo 1 || echo 0)
 
-COMMON_DIR         ?= $(MAIN_BASE_DIR)/common
-COMMON_SCRIPTS_DIR ?= $(COMMON_DIR)/scripts
-COMMON_MAKE_SH     ?= $(COMMON_SCRIPTS_DIR)/make.sh
+SPACE             := $(eval) #
+TILDE             := $(eval)~#
 
-OCI                ?= podman
-OCI_ENV_VARS       ?= $(shell grep -v '^#' $(ENV_FILE) | sed -e 's/^\(^[^=]*\)=.*/\1/' | tr '\n' ' ')
-OCI_ENV_ARGS       ?= $(foreach _s,$(OCI_ENV_VARS),--secret $(_s),type=env) $(foreach _s,$(OCI_ENV_VARS),--secret TF_VAR_$(_s),type=env)
-OCI_ENV_DEPS       ?= $(foreach _t,$(OCI_ENV_VARS),_env-$(_t))
+BASE_DEBUG        ?= false
+BASE_DEBUG_CMD     = :
+ifeq ($(BASE_DEBUG),true)
+  BASE_DEBUG_CMD   = echo "INFO: TARGET=$@"; set -x
+endif
 
-OCI_ARGS           ?= --rm --cgroup-manager=cgroupfs
-OCI_COMPOSE        ?= $(OCI)-compose
-OCI_DEPS           ?= $(ENV_FILE) $(OCI_ENV_DEPS)
-OCI_DIR            ?= $(COMMON_DIR)/oci
-OCI_COMPOSE_YAML   ?= $(MAIN_BASE_DIR)/$(OCI_COMPOSE).yaml
-OCI_COMPOSE_ARGS   ?= --file $(OCI_COMPOSE_YAML)
-OCI_BUILD_DIR      ?= $(COMMON_DIR)/oci
-OCI_BUILD_DEFS     ?= $(shell yq -r '.services | keys | join(" ")' $(OCI_COMPOSE_YAML))
-OCI_BUILD_TARGETS  ?= $(foreach DEF,$(OCI_BUILD_DEFS),build_$(DEF))
-OCI_BUILD_VERSION  ?= 0.0.1
-OCI_BUILD_ARGS     ?= $(OCI_ARGS) $(foreach _t,$(OCI_ENV_VARS),--build-arg '$(_t)=$${$(_t)}')
-OCI_BUILD_ARGS_END ?= 
-OCI_BUILD_IMAGE    ?=
-#xOCI_BUILD_TAG      ?= localhost/oci_$(OCI_BUILD_IMAGE):latest
-OCI_BUILD          ?= $(OCI_COMPOSE) $(OCI_COMPOSE_ARGS) --podman-build-args="$(OCI_BUILD_ARGS) $(OCI_BUILD_ARGS_END)" build
-OCI_RUN_ARGS       ?= $(OCI_ARGS) $(OCI_ENV_ARGS)
-OCI_RUN            ?= $(OCI_COMPOSE) $(OCI_COMPOSE_ARGS) --podman-run-args="$(OCI_RUN_ARGS) $${OCI_RUN_EXTRA_ARGS}" run 
-OCI_SHELLS         ?= bcpy-kicad-/bin/bash bcpy-root-/bin/bash
-OCI_DEVOPS         ?= $(OCI_RUN) devops
+OCI               := podman
+OCI_COMPOSE       := $(OCI)-compose
+OCI_RUN_ARGS      ?= --rm
+OCI_MAKE_CMD      := make
+OCI_MAKE_ARGS     ?=
 
-.DEFAULT_GOAL      := all
-GOALS              ?= \
-                      all \
-                      build \
-                      clean \
-                      cache-clean \
-                      distclean \
-                      lint \
-                      maintainer-clean \
-                      oci-clean \
-                      oci-secrets-clean \
-                      pristine \
-                      realclean \
-                      shell \
-                      tf \
-                      tfinit \
-                      tfplan \
-                      tfapply \
-                      usage
-.PHONY: $(GOALS)
+define TARGET_INIT_FN
+# host targets: ~service-task(-args)
+ifneq (,$(findstring ~,$(1)))
+	TARGET_RAW        := $(1)
+	TARGET_TYPE       := host
+	SERVICE           := $(word 1,$(subst -, ,$(patsubst ~%,%,$(1))))
+	SERVICE_TASK      := $(word 2,$(subst -, ,$(patsubst ~%,%,$(1))))
+	SERVICE_TASK_ARGS := $(patsubst ~$(word 1,$(subst -, ,$(patsubst ~%,%,$(1))))-$(word 2,$(subst -, ,$(patsubst ~%,%,$(1))))-%,%,$(1))
 
-all: usage
+# data file targets: data/service/task(-args)
+else ifneq (,$(findstring data/,$(1)))
+	TARGET_RAW        := $(1)
+	TARGET_TYPE       := data
+	SERVICE           := $(word 2,$(subst /, ,$(1)))
+	SERVICE_TASK      := $(word 1,$(subst -, ,$(word 3,$(subst /, ,$(1)))))
+	SERVICE_TASK_ARGS := $(patsubst data/$(word 2,$(subst /, ,$(1)))/$(word 1,$(subst -, ,$(word 3,$(subst /, ,$(1)))))-%,%,$(1))
 
-build: $(OCI_BUILD_TARGETS)
+# OCI targets: _service-task(-args)
+else ifneq (,$(findstring _,$(1)))
+	TARGET_RAW        := $(1)
+	TARGET_TYPE       := host
+	SERVICE           := $(word 1,$(subst -, ,$(patsubst _%,%,$(1))))
+	SERVICE_TASK      := $(word 2,$(subst -, ,$(patsubst _%,%,$(1))))
+	SERVICE_TASK_ARGS := $(patsubst _$(SERVICE)-$(SERVICE_TASK)-%,%,$(1))
 
-clean:
+# OCI phony targets: service-task(-args)
+else
+	TARGET_RAW        := $$$$(1)
+	TARGET_TYPE       := oci
+	SERVICE           := $$(word 1,$$(subst -, ,$$(patsubst _%,%,$$(1))))
+	SERVICE_ARGS      := $$$$(subst $$(SERVICE)-,,$$$$@)
+	SERVICE_TASK      := $$$$(word 2,$$$$(subst -, ,$$$$@))
+	SERVICE_TASK_ARGS := $$$$(subst $$(SERVICE_TASK)-,,$$$$(subst $$(SERVICE)-,,$$$$@))
 
-cache-clean:
+endif
 
-distclean:
+endef # TARGET_INIT_FN
 
-lint:
-
-maintainer-clean:
-
-oci-clean:
-	$(OCI) system prune --all --force
-	$(OCI) volume prune --force
-	$(OCI) rmi $(OCI_IMAGE_DEVOPS)
-
-oci-secrets: oci-secrets-clean $(OCI_ENV_DEPS)
-
-oci-secrets-clean:
-	$(OCI) secret rm -a
-
-pristine:
-
-realclean:
-
-shell: shell_bcpy-kicad-/bin/bash
-
-pcbdraw:
-	@#$(OCI_RUN) bcpy ./scripts/pcbdraw.sh plot business-card.kicad_pcb business-card-front.svg
-	$(OCI_RUN) bcpy ./scripts/pcbdraw.sh plot business-card.kicad_pcb business-card-front.png
-	@#$(OCI_RUN) bcpy ./scripts/pcbdraw.sh plot business-card.kicad_pcb business-card-front.svg
-	#$(OCI_RUN) bcpy ./scripts/pcbdraw.sh render business-card.kicad_pcb business-card-front.svg
-	#$(OCI_RUN) bcpy ./scripts/pcbdraw.sh plot --back business-card.kicad_pcb business-card-back.svg
-
-define SHELL_DEF
-shell_$(1):
-	$(OCI_RUN) --user $(word 2,$(subst -, ,$(1))) --entrypoint "" $(word 1,$(subst -, ,$(1))) $(word 3,$(subst -, ,$(1)))
-.PHONY: shell_$(1)
+define OCI_RUN_ENV_VARS
+	  --podman-run-args="--env-file=$(ENV_FILE)" \
+	  --podman-run-args="--env=BASE_DEBUG=$(BASE_DEBUG)" \
+	  --podman-run-args="--env=BASE_RUN_ID=$(BASE_RUN_ID)" \
+	  --podman-run-args="--env=SERVICE=$(SERVICE)" \
+	  --podman-run-args="--env=SERVICE_ARGS=$(SERVICE_ARGS)" \
+	  --podman-run-args="--env=SERVICE_TASK=$(SERVICE_TASK)" \
+	  --podman-run-args="--env=SERVICE_TASK_ARGS=$(SERVICE_TASK_ARGS)"
 endef
-$(foreach _t,$(OCI_SHELLS),$(eval $(call SHELL_DEF,$(_t))))
 
-define BUILD_DEF
-build_$(1): OCI_BUILD_TAG = localhost/whateverany/$(1):$(OCI_BUILD_VERSION)
-	$(eval OCI_BUILD_TAG = localhost/whateverany/$(1):$(OCI_BUILD_VERSION))
+OCI_SERVICES      := devops tf pandoc quarto megalinter k9s openwrt_sdk vault nexus3 alpine busybox debian imagebuilder_dm200
+SERVICE_MAKEFILES := $(foreach s,$(OCI_SERVICES),makefiles/$(s).mk)
 
-build_$(1):
-	$(eval OCI_BUILD_IMAGE := $(1))
-	$(eval OCI_BUILD_ARGS_END := --tag localhost/whateverany/$(1):$(OCI_BUILD_VERSION))
-	$(eval xOCI_BUILD_ARGS_END := --no-cache)
-	@cd $(OCI_BUILD_DIR) && $(OCI_BUILD) "$(1)"
-	@$(OCI) images --filter "reference=$(OCI_BUILD_TAG)" --format "{{.Repository}}:{{.Tag}}" | grep -q "$(OCI_BUILD_TAG)" && echo $(OCI) rmi $(OCI_BUILD_TAG)
-.PHONY: build_$(1)
+-include $(SERVICE_MAKEFILES)
+#
+# INSIDE_OCI & __INTROSPECTION_MODE__
+#
+ifneq ($(filter 1, $(INSIDE_OCI) $(__INTROSPECTION_MODE__)),)
+
+_%:
+	@$(BASE_DEBUG_CMD)
+	#$ #(error EROR: Private '_*' targets should not be run directly from the host TARGET=$@)
+
+else # INSIDE_OCI & __INTROSPECTION_MODE__
+
+# -------------------------------------------------------------------
+# Data / file targets (proxy into container)
+# -------------------------------------------------------------------
+define FILE_DISPATCHER_RULE
+data/$1/%:
+	@$(eval $(call TARGET_INIT_FN,$$@))
+	$(BASE_DEBUG_CMD)
+	$(OCI_COMPOSE) $(call OCI_RUN_ENV_VARS) run $(OCI_RUN_ARGS) $(SERVICE) $(OCI_MAKE_CMD) $$@
 endef
-$(foreach _i,$(OCI_BUILD_DEFS),$(eval $(call BUILD_DEF,$(_i))))
+$(foreach s,$(OCI_SERVICES),$(eval $(call FILE_DISPATCHER_RULE,$s)))
 
-$(ENV_FILE):
-	@:
-#	$(info INFO: _env)
-	$(if $(wildcard $(ENV_FILE)),, $(info INFO: $(ENV_FILE) doesn't exist, copying $(ENV_FILE))$(file > $(ENV_FILE), $(file < $(ENV_TEMPLATE_FILE))))
-.PHONY: $(ENV_FILE)
+OCI_SERVICES      := devops tf pandoc quarto megalinter k9s openwrt_sdk vault nexus3 alpine busybox debian imagebuilder_dm200
+define PHONY_DISPATCHER_RULE
+.PHONY: $1-%
+$1-%:
+	@$(eval $(call TARGET_INIT_FN,$$@))
+	$(BASE_DEBUG_CMD)
+	$(OCI_COMPOSE) $(call OCI_RUN_ENV_VARS) run $(OCI_RUN_ARGS) $(SERVICE) $(OCI_MAKE_CMD) _$$@
 
-_env-%:
-	@$(OCI) secret ls --filter Name="$(*)" --format '{{.Name}}' | grep -q "$(*)" || (echo -n "$($(*))" | $(OCI) secret create "$(*)" -) && (echo -n "$($(*))" | $(OCI) secret create "TF_VAR_$(*)" -)
-.PHONY: _env-%
+endef
+$(foreach s,$(OCI_SERVICES),$(eval $(call PHONY_DISPATCHER_RULE,$s)))
 
-usage:
-	@:
-	$(info INFO: $(MAKE) $(GOALS))
+.PHONY: usage
+usage: ~usage
 
-endif # MAIN_MK_INCLUDED
+.PHONY: ~usage
+~usage:
+	@$(BASE_DEBUG_CMD)
+	$(info $(BASE_USAGE))
+
+.PHONY: ~base-test ~base-test-arg1 ~base-test-arg1-arg2 _base-test _base-test-arg1 _base-test-arg1-arg2
+~base-test ~base-test-arg1 ~base-test-arg1-arg2 _base-test _base-test-arg1 _base-test-arg1-arg2 data/base/test data/base/test-arg1 data/base/test-arg1-arg2:
+	@$(eval $(call TARGET_INIT_FN,$@))
+	$(BASE_DEBUG_CMD)
+	echo "TARGET_RAW=$(TARGET_RAW),TARGET_TYPE=$(TARGET_TYPE),SERVICE=$(SERVICE),SERVICE_TASK=$(SERVICE_TASK),SERVICE_TASK_ARGS=$(SERVICE_TASK_ARGS)"
+	if [ "$(TARGET_TYPE)" = "data" ]; then
+	  mkdir -p $(dir $@)
+	  touch "$@"
+	fi
+
+endif # INSIDE_OCI & __INTROSPECTION_MODE__
+endif # BASE_MK
