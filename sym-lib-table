@@ -1,4 +1,4 @@
 (sym_lib_table
-  (lib (name business-card-rescue)(type Legacy)(uri ${KIPRJMOD}/business-card-rescue.lib)(options "")(descr ""))
-  (lib (name business-card)(type Legacy)(uri /home/user/src/business_card/ds/business-card/business-card.lib)(options "")(descr ""))
+  (version 7)
+  (lib (name "3340")(type "KiCad")(uri "/home/user/ds/src/github.com/thirtythreeforty/3340_kicad/3340_kicad.kicad_sym")(options "")(descr ""))
 )

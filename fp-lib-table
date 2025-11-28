@@ -1,3 +1,7 @@
 (fp_lib_table
-  (lib (name business-card)(type KiCad)(uri ${KIPRJMOD}/business-card.pretty)(options "")(descr ""))
+  (version 7)
+  (lib (name "business-card")(type "KiCad")(uri "${KIPRJMOD}/business-card.pretty")(options "")(descr ""))
+  (lib (name "misc")(type "KiCad")(uri "${KIPRJMOD}/footprints.pretty")(options "")(descr ""))
+  (lib (name "footprints")(type "KiCad")(uri "${KIPRJMOD}/footprints.pretty")(options "")(descr ""))
+  (lib (name "footprints_legacy")(type "KiCad")(uri "${KIPRJMOD}/footprints_legacy.pretty")(options "")(descr ""))
 )
